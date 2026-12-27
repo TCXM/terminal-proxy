@@ -15,6 +15,10 @@ If your browser uses a PAC file, copying a single upstream address into your she
 
 ## Quick start
 
+[Download the latest release](https://github.com/TCXM/terminal-proxy/releases/latest) for Apple Silicon (macOS 13+). Open the DMG and drag Terminal Proxy into Applications. Releases are ad-hoc signed and not notarized by Apple. If you prefer to build from source, follow step 1 below.
+
+The gear menu includes **关于** (About) and **检查更新** (Check for Updates). Sparkle checks GitHub daily while the menu app runs and verifies downloads with the embedded Ed25519 public key. Automatic installation is opt-in. To disable network checks, turn off the first checkbox in About. The first source build downloads a pinned Sparkle framework from GitHub.
+
 1. Install Xcode Command Line Tools, clone this repository, and run `make build`.
 2. Move `build/Terminal Proxy.app` into Applications **before** launching it. Allow the background item in System Settings → General → Login Items & Extensions if prompted. Local builds are ad-hoc signed and have no Apple notarization. The current menu is in Simplified Chinese.
 3. Try the following in one terminal. If it works, add the two exports to your shell profile.
@@ -41,6 +45,8 @@ Both variables point to an HTTP listener. HTTPS uses CONNECT; Terminal Proxy doe
 Supports HTTP/1.x, HTTPS tunnels, ordinary HTTP proxies and unauthenticated SOCKS5 upstreams. HTTPS routing sees the destination host and port, not the encrypted URL path. Existing connections stay on their original route. Clients that ignore proxy variables, UDP, chunked plain HTTP uploads, authenticated upstreams, and TLS to the proxy itself are outside the current scope. WPAD depends on what macOS exposes.
 
 ## Development
+
+For maintainers: increment both bundle versions, push the commit and matching `vX.Y.Z` tag, then run `bash release.sh /path/to/notes.md` on the signing Mac. Keep the `TCXM.terminal-proxy` Sparkle signing key in Keychain and back it up securely. CI builds test artifacts only. Each public release must include the matching `appcast.xml`, DMG and checksum.
 
 | Command | Result |
 | --- | --- |

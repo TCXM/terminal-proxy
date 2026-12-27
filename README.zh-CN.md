@@ -10,6 +10,10 @@ macOS 菜单栏与用户级终端代理。默认地址为 `http://127.0.0.1:3128
 
 ## 安装与使用
 
+[下载最新版本](https://github.com/TCXM/terminal-proxy/releases/latest)（Apple Silicon，macOS 13 及以上）。打开 DMG，把终端代理拖入“应用程序”。发行包使用临时签名，未经 Apple 公证。首次从源码构建会下载并校验 Sparkle。
+
+齿轮菜单可打开“关于”和“检查更新”。菜单栏程序运行时，Sparkle 默认每天向 GitHub 检查一次版本，使用内置的 Ed25519 公钥验证更新包。在“关于”中可关闭检查或开启自动下载安装。仅后台代理运行时不会检查更新。
+
 在装有 Xcode Command Line Tools 的 Mac 上运行 `make build`，将 `build/Terminal Proxy.app` 拖入“应用程序”后再打开。如系统提示，请在“系统设置 → 通用 → 登录项与扩展”中允许后台项目。默认构建使用临时签名，未经 Apple 公证。
 
 先在当前终端试用，确认可用后可以把两行 `export` 放入 `~/.zshrc`。应用不修改你的 shell 配置。

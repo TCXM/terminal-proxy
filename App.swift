@@ -1,6 +1,43 @@
 import AppKit
 import SwiftUI
 import ServiceManagement
+import CFNetwork
+
+struct ProxyRow: Equatable {
+    let label:String
+    let value:String
+    static func current() -> [ProxyRow] {
+        guard let raw=CFNetworkCopySystemProxySettings()?.takeRetainedValue() else {
+            return [ProxyRow(label:"系统代理",value:"无法读取")]
+        }
+        let d=raw as NSDictionary
+        func enabled(_ key:String)->Bool {(d[key] as? NSNumber)?.boolValue == true}
+        var rows=[ProxyRow]()
+        if enabled("ProxyAutoConfigEnable") {
+            var address="未提供地址"
+            if let text=d["ProxyAutoConfigURLString"] as? String,
+               var url=URLComponents(string:text),let scheme=url.scheme?.lowercased() {
+                if scheme=="file" {address="本地文件 · "+(url.path as NSString).lastPathComponent}
+                else if ["http","https"].contains(scheme),url.host != nil {
+                    let hasQuery=url.query != nil
+                    url.user=nil;url.password=nil;url.query=nil;url.fragment=nil
+                    address=(url.string ?? address)+(hasQuery ? "?…":"")
+                }
+            }
+            rows.append(ProxyRow(label:"PAC 脚本",value:address))
+        }
+        if enabled("ProxyAutoDiscoveryEnable") {rows.append(ProxyRow(label:"自动发现",value:"WPAD"))}
+        for kind in ["HTTP","HTTPS","SOCKS"] where enabled(kind+"Enable") {
+            guard let host=d[kind+"Proxy"] as? String,let port=d[kind+"Port"] as? NSNumber else {
+                rows.append(ProxyRow(label:kind,value:"地址不完整"));continue
+            }
+            let name=String(host.split(separator:"@").last ?? "")
+            let address=name.contains(":") && !name.hasPrefix("[") ? "[\(name)]":name
+            rows.append(ProxyRow(label:kind,value:"\(address):\(port)"))
+        }
+        return rows.isEmpty ? [ProxyRow(label:"系统代理",value:"直连")]:rows
+    }
+}
 
 let appName=Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? "Terminal Proxy"
 let service=SMAppService.agent(plistName:label+".plist")
@@ -8,6 +45,7 @@ let service=SMAppService.agent(plistName:label+".plist")
 final class Model:ObservableObject {
     static let shared=Model()
     @Published var info:Snapshot?
+    @Published var rows=ProxyRow.current()
     @Published var message=""
     @Published var login=SMAppService.mainApp.status == .enabled
     @Published var enabled=service.status == .enabled
@@ -30,6 +68,8 @@ final class Model:ObservableObject {
         } as? BridgeControl
     }
     func update(){
+        let current=ProxyRow.current()
+        if current != rows {rows=current}
         enabled=service.status == .enabled
         login=SMAppService.mainApp.status == .enabled
         approval=service.status == .requiresApproval || SMAppService.mainApp.status == .requiresApproval
@@ -90,20 +130,26 @@ struct Panel:View {
                     Toggle("登录时显示菜单栏图标",isOn:Binding(get:{model.login},set:model.startAtLogin))
                     Button("登录项与扩展…"){SMAppService.openSystemSettingsLoginItems()}
                     Divider()
+                    Button("关于 \(appName)…"){Updates.shared.showAbout()}
+                    Button("检查更新…"){Updates.shared.check()}
+                    Divider()
                     Button("隐藏图标"){model.confirmHide=true}
                     Button("退出界面（保留后台代理）"){NSApp.terminate(nil)}
                 } label:{Image(systemName:"gearshape").font(.title3)}
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("设置")
             }
             VStack(alignment:.leading,spacing:9){
-                HStack{
-                    Image(systemName:model.info?.warning.isEmpty == true && model.message.isEmpty ? "checkmark.circle":"exclamationmark.circle")
-                        .foregroundStyle(.secondary)
-                    if let s=model.info {
-                        Text("跟随系统 · \(s.mode == "自动 PAC" ? "自动代理":s.mode)").font(.headline)
-                    } else {
-                        Text(model.enabled ? "正在连接后台…":"后台代理未启用").font(.headline)
+                ForEach(model.rows,id:\.label) { row in
+                    HStack(alignment:.firstTextBaseline,spacing:12){
+                        Text(row.label).foregroundStyle(.secondary).fixedSize()
+                        Spacer(minLength:0)
+                        Text(row.value).font(.callout).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth:224,alignment:.trailing)
+                            .textSelection(.enabled).help(row.value)
                     }
+                }
+                if !model.enabled || model.info == nil {
+                    Text(model.enabled ? "正在连接后台…":"后台代理未启用").foregroundStyle(.secondary)
                 }
                 Divider()
                 Button(action:model.copyAddress){
@@ -122,7 +168,7 @@ struct Panel:View {
             } else if !model.enabled {
                 Button("启用后台代理",action:model.enable).buttonStyle(.borderedProminent)
             }
-        }.buttonStyle(.plain).padding(16).frame(width:304)
+        }.buttonStyle(.plain).padding(16).frame(width:364)
         .alert("隐藏菜单栏图标？",isPresented:$model.confirmHide){
             Button("隐藏"){IconState.shared.set(false)}
             Button("取消",role:.cancel){}
@@ -145,6 +191,7 @@ final class IconState:ObservableObject {
 }
 final class Controller:NSObject,NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n:Notification){
+        _ = Updates.shared
         if service.status == .notRegistered && !UserDefaults.standard.bool(forKey:"initialized") {
             Model.shared.enable()
             if service.status == .enabled {UserDefaults.standard.set(true,forKey:"initialized")}
