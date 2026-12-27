@@ -46,7 +46,7 @@ Supports HTTP/1.x, HTTPS tunnels, ordinary HTTP proxies and unauthenticated SOCK
 
 ## Development
 
-For maintainers: increment both bundle versions, push the commit and matching `vX.Y.Z` tag, then run `bash release.sh /path/to/notes.md` on the signing Mac. Keep the `TCXM.terminal-proxy` Sparkle signing key in Keychain and back it up securely. CI builds test artifacts only. Each public release must include the matching `appcast.xml`, DMG and checksum.
+For maintainers: increment both bundle versions, push the commit and matching `vX.Y.Z` tag, then run `bash release.sh /path/to/notes.md` on the signing Mac. Keep the `TCXM.terminal-proxy` Sparkle signing key in Keychain and back it up securely. CI builds test artifacts only. Publish the DMG and matching `appcast.xml`. Keep the SHA-256 checksum for local verification.
 
 | Command | Result |
 | --- | --- |
