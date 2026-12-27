@@ -1,0 +1,40 @@
+{
+  "fill": "automatic",
+  "groups": [
+    {
+      "layers": [{"name":"04 Prompt","image-name":"04-Prompt.svg","glass":false}],
+      "shadow":{"kind":"neutral","opacity":0},
+      "translucency":{"enabled":false,"value":0}
+    },
+    {
+      "layers": [{
+        "name":"03 Terminal","image-name":"03-Terminal.svg","glass":true,
+        "fill-specializations":[
+          {"value":{"automatic-gradient":"srgb:0.08000,0.14000,0.22000,1.00000"}},
+          {"appearance":"dark","value":{"automatic-gradient":"srgb:0.14000,0.21000,0.30000,1.00000"}}
+        ]
+      }],
+      "shadow":{"kind":"neutral","opacity":0.38},
+      "translucency":{"enabled":true,"value":0.42}
+    },
+    {
+      "layers":[{"name":"02 Coordinates","image-name":"02-Coordinates.svg","opacity":0.62,"glass":false}],
+      "shadow":{"kind":"neutral","opacity":0},
+      "translucency":{"enabled":false,"value":0}
+    },
+    {
+      "layers": [{
+        "name": "01 Globe",
+        "image-name": "01-Globe.svg",
+        "glass": true,
+        "fill-specializations": [
+          {"value":{"automatic-gradient":"srgb:0.10000,0.55000,0.92000,1.00000"}},
+          {"appearance":"dark","value":{"automatic-gradient":"srgb:0.16000,0.61000,0.97000,1.00000"}}
+        ]
+      }],
+      "shadow":{"kind":"neutral","opacity":0.28},
+      "translucency":{"enabled":true,"value":0.28}
+    }
+  ],
+  "supported-platforms":{"squares":["macOS"]}
+}

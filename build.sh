@@ -1,0 +1,30 @@
+#!/bin/bash
+set -eu
+export MACOSX_DEPLOYMENT_TARGET=13.0
+cd "$(dirname "$0")"
+bundle="$PWD/build/ProxyBridge.app"
+dir=$bundle/Contents
+mkdir -p "$dir"/{MacOS,Library/LaunchAgents}
+cp Agent.plist "$dir/Library/LaunchAgents/me.yuxiao.ProxyBridge.agent.plist"
+cat > "$dir/Info.plist" <<'EOF'
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>me.yuxiao.ProxyBridge</string>
+<key>CFBundleExecutable</key><string>ProxyBridge</string>
+<key>CFBundleName</key><string>ProxyBridge</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSUIElement</key><true/>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+</dict></plist>
+EOF
+mkdir -p "$dir/Resources"
+cp -X Resources/{ProxyBridge.icns,BridgeTemplate.png,BridgeTemplate@2x.png} "$dir/Resources/"
+plutil -replace CFBundleIconFile -string ProxyBridge.icns "$dir/Info.plist"
+clang -O2 -Wall -c Socket.c -o build/Socket.o
+swiftc -swift-version 5 -O -import-objc-header Socket.h Shared.swift Routing.swift Agent.swift build/Socket.o -o "$dir/MacOS/ProxyBridgeAgent"
+swiftc -swift-version 5 -O Shared.swift App.swift -o "$dir/MacOS/ProxyBridge"
+sign="${SIGN_ID:--}"
+codesign --force -s "$sign" -i me.yuxiao.ProxyBridge.agent "$dir/MacOS/ProxyBridgeAgent"
+codesign --force -s "$sign" "$bundle"
+codesign --verify --deep --strict "$bundle"
