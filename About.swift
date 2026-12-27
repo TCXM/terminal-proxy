@@ -17,7 +17,7 @@ import Sparkle
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: AboutView()))
             w.styleMask = [.titled, .closable]
-            w.title = "关于 \(appName)"
+            w.title = String(format: NSLocalizedString("关于 %@", comment: "About window title"), appName)
             w.isReleasedWhenClosed = false
             w.collectionBehavior = .moveToActiveSpace
             w.center()
@@ -40,7 +40,7 @@ private struct AboutView: View {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 88, height: 88)
             Text(appName).font(.title.bold())
             Text("版本 \(version) (\(build))").foregroundStyle(.secondary)
-            Text("让终端自动跟随 macOS 系统代理。").padding(.bottom, 8)
+            Text("让终端自动跟随 macOS 系统代理。").multilineTextAlignment(.center).padding(.bottom, 8)
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle("每天自动检查更新", isOn: Binding(get: { settings.checks }, set: {

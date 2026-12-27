@@ -2,48 +2,96 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 import CFNetwork
+import Combine
+
+private func localized(_ key: String) -> String {
+    Bundle.main.localizedString(forKey: key, value: nil, table: nil)
+}
 
 struct ProxyRow: Equatable {
     let label:String
     let value:String
     static func current() -> [ProxyRow] {
         guard let raw=CFNetworkCopySystemProxySettings()?.takeRetainedValue() else {
-            return [ProxyRow(label:"系统代理",value:"无法读取")]
+            return [ProxyRow(label:localized("系统代理"),value:localized("无法读取"))]
         }
         let d=raw as NSDictionary
         func enabled(_ key:String)->Bool {(d[key] as? NSNumber)?.boolValue == true}
         var rows=[ProxyRow]()
         if enabled("ProxyAutoConfigEnable") {
-            var address="未提供地址"
+            var address=localized("未提供地址")
             if let text=d["ProxyAutoConfigURLString"] as? String,
                var url=URLComponents(string:text),let scheme=url.scheme?.lowercased() {
-                if scheme=="file" {address="本地文件 · "+(url.path as NSString).lastPathComponent}
+                if scheme=="file" {address=localized("本地文件 · ")+(url.path as NSString).lastPathComponent}
                 else if ["http","https"].contains(scheme),url.host != nil {
                     let hasQuery=url.query != nil
                     url.user=nil;url.password=nil;url.query=nil;url.fragment=nil
                     address=(url.string ?? address)+(hasQuery ? "?…":"")
                 }
             }
-            rows.append(ProxyRow(label:"PAC 脚本",value:address))
+            rows.append(ProxyRow(label:localized("PAC 脚本"),value:address))
         }
-        if enabled("ProxyAutoDiscoveryEnable") {rows.append(ProxyRow(label:"自动发现",value:"WPAD"))}
+        if enabled("ProxyAutoDiscoveryEnable") {rows.append(ProxyRow(label:localized("自动发现"),value:"WPAD"))}
         for kind in ["HTTP","HTTPS","SOCKS"] where enabled(kind+"Enable") {
             guard let host=d[kind+"Proxy"] as? String,let port=d[kind+"Port"] as? NSNumber else {
-                rows.append(ProxyRow(label:kind,value:"地址不完整"));continue
+                rows.append(ProxyRow(label:kind,value:localized("地址不完整")));continue
             }
             let name=String(host.split(separator:"@").last ?? "")
             let address=name.contains(":") && !name.hasPrefix("[") ? "[\(name)]":name
             rows.append(ProxyRow(label:kind,value:"\(address):\(port)"))
         }
-        return rows.isEmpty ? [ProxyRow(label:"系统代理",value:"直连")]:rows
+        return rows.isEmpty ? [ProxyRow(label:localized("系统代理"),value:localized("直连"))]:rows
     }
 }
 
 let appName=Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? "Terminal Proxy"
 let service=SMAppService.agent(plistName:label+".plist")
 
+private enum ShellFlag {
+    static let file = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".config/terminal-proxy/enabled")
+
+    static func sync() throws {
+        let fm = FileManager.default
+        if service.status == .enabled {
+            guard !fm.fileExists(atPath:file.path) else { return }
+            try fm.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try Data().write(to:file,options:.atomic)
+        } else {
+            // A second status notification may arrive after the marker is gone.
+            // unlink is atomic and never removes a directory.
+            if unlink(file.path) != 0 && errno != ENOENT {
+                throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO)
+            }
+        }
+    }
+
+    static func stop() throws {
+        if service.status != .notRegistered { try service.unregister() }
+        try sync()
+    }
+}
+
+// Only the menu process holds the write end. EOF without a clean shutdown
+// means we must unregister the launchd socket on behalf of a crashed UI.
+private final class ShutdownGuard {
+    private let process = Process()
+    private let pipe = Pipe()
+    func start() throws {
+        process.executableURL = Bundle.main.executableURL
+        process.arguments = ["--watch-menu"]
+        process.standardInput = pipe
+        try process.run()
+    }
+    func finish() {
+        try? pipe.fileHandleForWriting.write(contentsOf: Data([1]))
+        try? pipe.fileHandleForWriting.close()
+    }
+}
+
 final class Model:ObservableObject {
     static let shared=Model()
+    var panelVisible = false
     @Published var info:Snapshot?
     @Published var rows=ProxyRow.current()
     @Published var message=""
@@ -51,33 +99,76 @@ final class Model:ObservableObject {
     @Published var enabled=service.status == .enabled
     @Published var approval=false
     @Published var copied=false
-    @Published var confirmHide=false
+    private var watcher: ShutdownGuard?
+    private func watch() throws {
+        guard watcher == nil else { return }
+        let guardProcess = ShutdownGuard()
+        try guardProcess.start()
+        watcher = guardProcess
+    }
+    func start() {
+        let defaults = UserDefaults.standard
+        let wanted = defaults.object(forKey:"proxyWanted") as? Bool ??
+            (enabled || !defaults.bool(forKey:"initialized"))
+        defaults.set(wanted,forKey:"proxyWanted")
+        if wanted { enable() } else { stop() }
+    }
     private var client:NSXPCConnection?
     private func api()->BridgeControl? {
         if client==nil {
             let c=NSXPCConnection(machServiceName:label)
             c.remoteObjectInterface=NSXPCInterface(with:BridgeControl.self)
+            c.interruptionHandler = { [weak self, weak c] in
+                DispatchQueue.main.async {
+                    guard let self, let c, self.client === c else { return }
+                    self.info = nil
+                    self.reconcileService()
+                }
+            }
             c.resume()
             client=c
         }
         return client?.remoteObjectProxyWithErrorHandler{[weak self] _ in
             DispatchQueue.main.async {
-                self?.client?.invalidate();self?.client=nil;self?.info=nil
-                self?.message="后台未响应，请检查登录项与扩展"
+                guard let self, self.enabled else { return }
+                self.client?.invalidate();self.client=nil;self.info=nil
+                self.message=localized("后台未响应，请检查登录项与扩展")
             }
         } as? BridgeControl
+    }
+    func reconcileService() {
+        let state = service.status
+        let currentEnabled = state == .enabled
+        if enabled != currentEnabled {
+            enabled = currentEnabled
+            do {
+                if enabled { try watch() }
+                try ShellFlag.sync()
+            } catch { message=error.localizedDescription }
+        }
+        let main = SMAppService.mainApp.status
+        if login != (main == .enabled) {login = main == .enabled}
+        let needsApproval = state == .requiresApproval || main == .requiresApproval
+        if approval != needsApproval {approval = needsApproval}
+        if !enabled {
+            client?.invalidate()
+            client=nil
+            if info != nil {info=nil}
+        }
     }
     func update(){
         let current=ProxyRow.current()
         if current != rows {rows=current}
-        enabled=service.status == .enabled
-        login=SMAppService.mainApp.status == .enabled
-        approval=service.status == .requiresApproval || SMAppService.mainApp.status == .requiresApproval
-        guard enabled else {info=nil;return}
+        reconcileService()
+        guard enabled else {return}
         api()?.snapshot { data in
             DispatchQueue.main.async {
-                self.info=try? JSONDecoder().decode(Snapshot.self,from:data)
-                if self.message.hasPrefix("后台未响应"){self.message=""}
+                guard self.enabled else {return}
+                let next=try? JSONDecoder().decode(Snapshot.self,from:data)
+                if self.info?.source != next?.source || self.info?.warning != next?.warning {
+                    self.info=next
+                }
+                if self.message == localized("后台未响应，请检查登录项与扩展"){self.message=""}
             }
         }
     }
@@ -85,8 +176,29 @@ final class Model:ObservableObject {
         api()?.refresh { DispatchQueue.main.async {self.update()} }
     }
     func enable(){
-        do {try service.register();message=""}catch{message=error.localizedDescription}
+        do {
+            try watch()
+            if service.status != .enabled && service.status != .requiresApproval {try service.register()}
+            UserDefaults.standard.set(true,forKey:"proxyWanted")
+            try ShellFlag.sync()
+            message=""
+        } catch {message=error.localizedDescription}
         update()
+    }
+    @discardableResult func stop(quitting:Bool = false) -> Bool {
+        do {
+            try ShellFlag.stop()
+            if !quitting {UserDefaults.standard.set(false,forKey:"proxyWanted")}
+            watcher?.finish()
+            watcher=nil
+            message=""
+            update()
+            return !enabled
+        } catch {
+            message=error.localizedDescription
+            update()
+            return false
+        }
     }
     func startAtLogin(_ on:Bool) {
         do {
@@ -111,68 +223,137 @@ private let bridgeMark: NSImage = {
     return image
 }()
 
+private struct SettingsButton: NSViewRepresentable {
+    @ObservedObject var model: Model
+
+    @MainActor final class Actions: NSObject {
+        let model: Model
+        init(_ model: Model) { self.model = model }
+        @objc func network() {
+            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Network-Settings.extension")!)
+        }
+        @objc func refresh() { model.refresh() }
+        @objc func login() { model.startAtLogin(!model.login) }
+        @objc func about() { Updates.shared.showAbout() }
+        @objc func updates() { Updates.shared.check() }
+        @objc func quit() { NSApp.terminate(nil) }
+    }
+    func makeCoordinator() -> Actions { Actions(model) }
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.bezelStyle = .circular
+        button.isBordered = true
+        button.showsBorderOnlyWhileMouseInside = true
+        button.toolTip = localized("设置")
+        button.setAccessibilityLabel(localized("设置"))
+        (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        button.imagePosition = .imageOnly
+        let menu = NSMenu()
+        let title = NSMenuItem()
+        let gear = NSImage(systemSymbolName:"gearshape", accessibilityDescription:localized("设置"))
+        title.image = gear?.withSymbolConfiguration(.init(pointSize: 9, weight: .regular))
+        menu.addItem(title)
+        func add(_ name: String, _ action: Selector, symbol: String? = nil) {
+            let item = menu.addItem(withTitle:name, action:action, keyEquivalent:"")
+            item.target = context.coordinator
+            if let symbol {
+                item.image = NSImage(systemSymbolName:symbol, accessibilityDescription:nil)
+                #if compiler(>=6.4)
+                if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+                #endif
+            }
+        }
+        add(localized("系统网络设置…"), #selector(Actions.network), symbol:"network")
+        add(localized("重新加载 PAC"), #selector(Actions.refresh), symbol:"arrow.clockwise")
+        menu.addItem(.separator())
+        add(localized("登录时启动"), #selector(Actions.login))
+        menu.addItem(.separator())
+        add(String(format:localized("关于 %@…"),appName), #selector(Actions.about), symbol:"info.circle")
+        add(localized("检查更新…"), #selector(Actions.updates), symbol:"arrow.down.circle")
+        menu.addItem(.separator())
+        add(String(format:localized("退出 %@"),appName), #selector(Actions.quit))
+        menu.items.last?.keyEquivalent = "q"
+        button.menu = menu
+        return button
+    }
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        button.itemArray.first { $0.action == #selector(Actions.refresh) }?.isHidden = model.info?.source.isEmpty != false
+        button.itemArray.first { $0.action == #selector(Actions.login) }?.state = model.login ? .on : .off
+    }
+}
+
+private struct CopyButton: NSViewRepresentable {
+    @ObservedObject var model: Model
+    final class Action: NSObject {
+        let model: Model
+        init(_ model: Model) { self.model = model }
+        @objc func copyAddress() { model.copyAddress() }
+    }
+    func makeCoordinator() -> Action { Action(model) }
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title:"", target:context.coordinator, action:#selector(Action.copyAddress))
+        button.bezelStyle = .texturedRounded
+        button.isBordered = true
+        button.showsBorderOnlyWhileMouseInside = true
+        button.imagePosition = .imageTrailing
+        button.toolTip = localized("复制本地 HTTP 代理地址")
+        button.setAccessibilityLabel(localized("复制本地 HTTP 代理地址"))
+        return button
+    }
+    func updateNSView(_ button: NSButton, context: Context) {
+        button.title = model.copied ? localized("已复制") : "127.0.0.1:3128"
+        button.image = NSImage(systemSymbolName:model.copied ? "checkmark":"doc.on.doc", accessibilityDescription:nil)
+    }
+}
+
 struct Panel:View {
     @ObservedObject var model:Model
     var body:some View {
-        VStack(alignment:.leading,spacing:13){
-            HStack(spacing:10){
+        VStack(alignment:.leading,spacing:8){
+            HStack(spacing:8){
                 Image(nsImage:bridgeMark).renderingMode(.template).foregroundStyle(.primary)
                 Text(appName).font(.title3.weight(.semibold))
                 Spacer()
-                Menu {
-                    Button("系统网络设置…") {
-                        NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Network-Settings.extension")!)
-                    }
-                    if model.info?.source.isEmpty == false {
-                        Button("重新加载 PAC",action:model.refresh)
-                    }
-                    Divider()
-                    Toggle("登录时显示菜单栏图标",isOn:Binding(get:{model.login},set:model.startAtLogin))
-                    Button("登录项与扩展…"){SMAppService.openSystemSettingsLoginItems()}
-                    Divider()
-                    Button("关于 \(appName)…"){Updates.shared.showAbout()}
-                    Button("检查更新…"){Updates.shared.check()}
-                    Divider()
-                    Button("隐藏图标"){model.confirmHide=true}
-                    Button("退出界面（保留后台代理）"){NSApp.terminate(nil)}
-                } label:{Image(systemName:"gearshape").font(.title3)}
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("设置")
+                SettingsButton(model:model).fixedSize().scaleEffect(1.5).frame(width:30,height:30)
             }
-            VStack(alignment:.leading,spacing:9){
-                ForEach(model.rows,id:\.label) { row in
-                    HStack(alignment:.firstTextBaseline,spacing:12){
+            VStack(alignment:.leading,spacing:7){
+                HStack {
+                    Text("代理服务")
+                    Spacer()
+                    Toggle("代理服务",isOn:Binding(get:{model.enabled},set:{ on in
+                        if on {model.enable()} else {model.stop()}
+                    })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                Divider()
+                ForEach(model.enabled ? model.rows : [],id:\.label) { row in
+                    HStack(alignment:.firstTextBaseline,spacing:8){
                         Text(row.label).foregroundStyle(.secondary).fixedSize()
-                        Spacer(minLength:0)
                         Text(row.value).font(.callout).lineLimit(1).truncationMode(.middle)
                             .frame(maxWidth:224,alignment:.trailing)
+                            .frame(maxWidth:.infinity,alignment:.trailing)
                             .textSelection(.enabled).help(row.value)
                     }
                 }
                 if !model.enabled || model.info == nil {
-                    Text(model.enabled ? "正在连接后台…":"后台代理未启用").foregroundStyle(.secondary)
+                    Text(model.enabled ? localized("正在连接后台…"):localized("代理已停止。新终端不再使用本地代理。"))
+                        .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }
-                Divider()
-                Button(action:model.copyAddress){
+                if model.enabled {
+                    Divider()
                     HStack {
                         Text("本地代理").foregroundStyle(.secondary)
                         Spacer()
-                        Text(model.copied ? "已复制":"127.0.0.1:3128").font(.system(.callout,design:.monospaced))
-                        Image(systemName:model.copied ? "checkmark":"doc.on.doc")
-                    }.contentShape(Rectangle())
-                }.help("复制本地 HTTP 代理地址")
-            }.padding(13).background(.quaternary.opacity(0.5),in:RoundedRectangle(cornerRadius:12))
-            if let s=model.info,!s.warning.isEmpty {Text(s.warning).foregroundStyle(.orange)}
+                        CopyButton(model:model).fixedSize()
+                    }
+                }
+            }.padding(.horizontal,11).padding(.vertical,9)
+                .background(.quaternary.opacity(0.5),in:RoundedRectangle(cornerRadius:12))
+            if let s=model.info,!s.warning.isEmpty {Text(localized(s.warning)).foregroundStyle(.orange)}
             if !model.message.isEmpty {Text(model.message).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)}
             if model.approval {
                 Button("在登录项与扩展中批准后台服务…"){SMAppService.openSystemSettingsLoginItems()}.foregroundStyle(.blue)
-            } else if !model.enabled {
-                Button("启用后台代理",action:model.enable).buttonStyle(.borderedProminent)
             }
-        }.buttonStyle(.plain).padding(16).frame(width:364)
-        .alert("隐藏菜单栏图标？",isPresented:$model.confirmHide){
-            Button("隐藏"){IconState.shared.set(false)}
-            Button("取消",role:.cancel){}
-        } message:{Text("本次登录期间隐藏。再次打开 \(appName) 即可恢复。")}
+        }.padding(12).frame(width:332)
         .task { @MainActor in
             while !Task.isCancelled {
                 model.update()
@@ -182,33 +363,72 @@ struct Panel:View {
     }
 }
 
-final class IconState:ObservableObject {
-    static let shared=IconState()
-    @Published private(set) var visible=true
-    func set(_ on:Bool){
-        DispatchQueue.main.async {if self.visible != on {self.visible=on}}
-    }
-}
 final class Controller:NSObject,NSApplicationDelegate {
+    private var status: AnyCancellable?
+    private var monitor: Any?
+    private var wakeObserver: AnyCancellable?
     func applicationDidFinishLaunching(_ n:Notification){
+        status = Model.shared.$enabled.removeDuplicates().sink { [weak self] enabled in
+            DispatchQueue.main.async {
+                let button = self?.menuButton()
+                button?.alphaValue = enabled ? 1 : 0.48
+                button?.toolTip = appName + " · " + localized(enabled ? "代理已开启":"代理已停止")
+            }
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { event in
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               event.charactersIgnoringModifiers == "q" {
+                NSApp.terminate(nil)
+                return nil
+            }
+            return event
+        }
+        Model.shared.start()
+        wakeObserver = NSWorkspace.shared.notificationCenter
+            .publisher(for:NSWorkspace.didWakeNotification)
+            .receive(on:DispatchQueue.main)
+            .sink { _ in Model.shared.reconcileService() }
         _ = Updates.shared
-        if service.status == .notRegistered && !UserDefaults.standard.bool(forKey:"initialized") {
-            Model.shared.enable()
-            if service.status == .enabled {UserDefaults.standard.set(true,forKey:"initialized")}
+    }
+    private func menuButton() -> NSStatusBarButton? {
+        func find(_ view: NSView) -> NSStatusBarButton? {
+            if let button = view as? NSStatusBarButton { return button }
+            for child in view.subviews {
+                if let button = find(child) { return button }
+            }
+            return nil
+        }
+        for window in NSApp.windows {
+            if let content = window.contentView, let button = find(content) {return button}
+        }
+        return nil
+    }
+    private func showPanel() {
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.15) {
+            if !Model.shared.panelVisible { self.menuButton()?.performClick(nil) }
         }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{
-        IconState.shared.set(true)
-        return true
+        if UserDefaults.standard.bool(forKey:"proxyWanted") && service.status == .notRegistered {
+            Model.shared.enable()
+        }
+        showPanel()
+        return false
+    }
+    func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
+        if Model.shared.stop(quitting:true) { return .terminateNow }
+        showPanel()
+        return .terminateCancel
     }
 }
 
-struct MenuApp:SwiftUI.App {
+private struct MenuApp: SwiftUI.App {
     @NSApplicationDelegateAdaptor(Controller.self) var controller
-    @ObservedObject var icon=IconState.shared
-    var body:some Scene {
-        MenuBarExtra(isInserted:Binding(get:{icon.visible},set:icon.set)) {
+    var body: some Scene {
+        MenuBarExtra {
             Panel(model:Model.shared).fixedSize(horizontal:false,vertical:true)
+                .onAppear {Model.shared.panelVisible = true}
+                .onDisappear {Model.shared.panelVisible = false}
         } label: {
             Image(nsImage:bridgeMark).renderingMode(.template).accessibilityLabel(Text(appName))
         }.menuBarExtraStyle(.window)
@@ -218,20 +438,26 @@ struct MenuApp:SwiftUI.App {
 @main enum App {
     @MainActor static func main(){
         let args=CommandLine.arguments
+        if args.contains("--watch-menu") {
+            if FileHandle.standardInput.readData(ofLength:1).isEmpty {
+                do { try ShellFlag.stop() } catch { exit(1) }
+            }
+            return
+        }
         if args.contains("--register") || args.contains("--remove") || args.contains("--status"){
             do {
                 if args.contains("--remove"){
                     if SMAppService.mainApp.status == .enabled {try SMAppService.mainApp.unregister()}
-                    if service.status != .notRegistered {try service.unregister()}
-                    UserDefaults.standard.set(true,forKey:"initialized")
+                    try ShellFlag.stop()
+                    UserDefaults.standard.set(false,forKey:"proxyWanted")
                     return
                 }
                 if args.contains("--register"){
-                    if service.status != .enabled {try service.register()}
-                    if service.status == .enabled {
-                        UserDefaults.standard.set(true,forKey:"initialized")
-                        if SMAppService.mainApp.status == .notRegistered {try SMAppService.mainApp.register()}
-                    }
+                    UserDefaults.standard.set(true,forKey:"proxyWanted")
+                    if SMAppService.mainApp.status == .notRegistered {try SMAppService.mainApp.register()}
+                    UserDefaults.standard.synchronize()
+                    NSWorkspace.shared.open(Bundle.main.bundleURL)
+                    return
                 }
                 print("agent=\(service.status.rawValue) menu=\(SMAppService.mainApp.status.rawValue)")
                 guard service.status == .enabled else{exit(2)}

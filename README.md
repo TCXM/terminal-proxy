@@ -17,15 +17,19 @@ If your browser uses a PAC file, copying a single upstream address into your she
 
 [Download the latest release](https://github.com/TCXM/terminal-proxy/releases/latest) for Apple Silicon (macOS 13+). Open the DMG and drag Terminal Proxy into Applications. Releases are ad-hoc signed and not notarized by Apple. If you prefer to build from source, follow step 1 below.
 
-The gear menu includes **关于** (About) and **检查更新** (Check for Updates). Sparkle checks GitHub daily while the menu app runs and verifies downloads with the embedded Ed25519 public key. Automatic installation is opt-in. To disable network checks, turn off the first checkbox in About. The first source build downloads a pinned Sparkle framework from GitHub.
+The gear menu includes **About** and **Check for Updates**. Sparkle checks GitHub daily while the menu app runs and verifies downloads with the embedded Ed25519 public key. Automatic installation is opt-in. To disable network checks, turn off the first checkbox in About. The first source build downloads a pinned Sparkle framework from GitHub.
 
 1. Install Xcode Command Line Tools, clone this repository, and run `make build`.
-2. Move `build/Terminal Proxy.app` into Applications **before** launching it. Allow the background item in System Settings → General → Login Items & Extensions if prompted. Local builds are ad-hoc signed and have no Apple notarization. The current menu is in Simplified Chinese.
-3. Try the following in one terminal. If it works, add the two exports to your shell profile.
+2. Move `build/Terminal Proxy.app` into Applications **before** launching it. Allow the background item in System Settings → General → Login Items & Extensions if prompted. Local builds are ad-hoc signed and have no Apple notarization. The interface follows your macOS language preferences (English, Simplified Chinese or Traditional Chinese). Reopen the app after changing its language.
+3. Try the following in one terminal with the service on. For the current source build, put only the conditional block in `~/.zshrc`. The original v1.0.0 release predates the marker file and requires manual exports.
 
 ```sh
-export http_proxy=http://127.0.0.1:3128
-export https_proxy="$http_proxy"
+if [[ -f ~/.config/terminal-proxy/enabled ]]; then
+  export http_proxy=http://127.0.0.1:3128
+  export https_proxy="$http_proxy"
+elif [[ $http_proxy == http://127.0.0.1:3128 ]]; then
+  unset http_proxy https_proxy
+fi
 curl -I https://example.org
 ```
 
@@ -35,8 +39,8 @@ Both variables point to an HTTP listener. HTTPS uses CONNECT; Terminal Proxy doe
 
 `CLI → 127.0.0.1:3128 → CFNetwork routing decision → direct or upstream`
 
-- The SwiftUI menu shows the current mode. Click the address to copy it. The gear menu opens network settings, reloads the PAC on the next request, and controls login behavior.
-- A per-user agent registered through `SMAppService` receives its listening socket from `launchd`. Quitting the menu leaves the agent available. Same-user XPC carries status and refresh requests.
+- The main switch stops the listener and dims the menu icon, or starts the service again. Reopening the app reveals the panel. Quit stops the service and preserves the switch preference. Launch at Login controls only the app. Open a new shell after changing the switch; existing processes retain their environment.
+- A per-user agent registered through `SMAppService` receives its listening socket from `launchd`. Same-user XPC carries status and refresh requests. A helper watches the menu process via a pipe and attempts to unregister the service if the menu crashes.
 - CFNetwork resolves manual proxies and bypass rules. PAC results are tried in order during connection setup, including `DIRECT` when specified. Remote scripts are cached in memory for five minutes and invalidated on network changes. A failed refresh can reuse the previous script for that network.
 - No shell profile edits, system proxy changes, root helper, TUN interface, or certificates are required by the app. Other local processes can use the unauthenticated loopback listener. Only use trusted proxy settings and PAC files.
 

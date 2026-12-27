@@ -15,8 +15,8 @@ cat > "$dir/Info.plist" <<'EOF'
 <key>CFBundleDisplayName</key><string>Terminal Proxy</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSUIElement</key><true/>
 <key>SUFeedURL</key><string>https://github.com/TCXM/terminal-proxy/releases/latest/download/appcast.xml</string>
 <key>SUPublicEDKey</key><string>zxIyar29ByEu0h524b2bIqoap/WstkoQVyTUuyj2TsE=</string>
