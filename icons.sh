@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-dir=build/ProxyBridge.app/Contents
+dir="build/Terminal Proxy.app/Contents"
 mkdir -p "$dir/Resources"
 mkdir -p build/ProxyBridge.iconset
 swift MenuStudies.swift --install-a

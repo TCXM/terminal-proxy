@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 
+let appName=Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? "Terminal Proxy"
 let service=SMAppService.agent(plistName:label+".plist")
 
 final class Model:ObservableObject {
@@ -64,7 +65,7 @@ final class Model:ObservableObject {
 
 private let bridgeMark: NSImage = {
     let image = Bundle.main.image(forResource:"BridgeTemplate")
-        ?? NSImage(systemSymbolName:"arrow.triangle.branch",accessibilityDescription:"ProxyBridge")!
+        ?? NSImage(systemSymbolName:"arrow.triangle.branch",accessibilityDescription:appName)!
     image.isTemplate=true
     image.size=NSSize(width:18,height:18)
     return image
@@ -76,7 +77,7 @@ struct Panel:View {
         VStack(alignment:.leading,spacing:13){
             HStack(spacing:10){
                 Image(nsImage:bridgeMark).renderingMode(.template).foregroundStyle(.primary)
-                Text("ProxyBridge").font(.title3.weight(.semibold))
+                Text(appName).font(.title3.weight(.semibold))
                 Spacer()
                 Menu {
                     Button("系统网络设置…") {
@@ -125,7 +126,7 @@ struct Panel:View {
         .alert("隐藏菜单栏图标？",isPresented:$model.confirmHide){
             Button("隐藏"){IconState.shared.set(false)}
             Button("取消",role:.cancel){}
-        } message:{Text("本次登录期间隐藏。再次打开 ProxyBridge 即可恢复。")}
+        } message:{Text("本次登录期间隐藏。再次打开 \(appName) 即可恢复。")}
         .task { @MainActor in
             while !Task.isCancelled {
                 model.update()
@@ -162,7 +163,7 @@ struct MenuApp:SwiftUI.App {
         MenuBarExtra(isInserted:Binding(get:{icon.visible},set:icon.set)) {
             Panel(model:Model.shared).fixedSize(horizontal:false,vertical:true)
         } label: {
-            Image(nsImage:bridgeMark).renderingMode(.template).accessibilityLabel("ProxyBridge")
+            Image(nsImage:bridgeMark).renderingMode(.template).accessibilityLabel(Text(appName))
         }.menuBarExtraStyle(.window)
     }
 }

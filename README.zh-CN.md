@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="docs/assets/proxybridge.png" width="156" alt="ProxyBridge">
-  <h1>ProxyBridge</h1>
-  <p><strong>让终端工具跟随 macOS 系统代理。</strong></p>
+  <img src="docs/assets/proxybridge.png" width="156" alt="终端代理">
+  <h1>终端代理</h1>
+  <p><strong>让终端自动跟随 macOS 系统代理。</strong></p>
   <p><a href="README.md">English</a> · 简体中文 · <a href="LICENSE">MIT</a></p>
 </div>
 
@@ -10,7 +10,7 @@ macOS 菜单栏与用户级终端代理。默认地址为 `http://127.0.0.1:3128
 
 ## 安装与使用
 
-在装有 Xcode Command Line Tools 的 Mac 上运行 `make build`，将 `build/ProxyBridge.app` 拖入“应用程序”后再打开。如系统提示，请在“系统设置 → 通用 → 登录项与扩展”中允许后台项目。默认构建使用临时签名，未经 Apple 公证。
+在装有 Xcode Command Line Tools 的 Mac 上运行 `make build`，将 `build/Terminal Proxy.app` 拖入“应用程序”后再打开。如系统提示，请在“系统设置 → 通用 → 登录项与扩展”中允许后台项目。默认构建使用临时签名，未经 Apple 公证。
 
 先在当前终端试用，确认可用后可以把两行 `export` 放入 `~/.zshrc`。应用不修改你的 shell 配置。
 
@@ -41,11 +41,11 @@ HTTPS CONNECT 只提供主机与端口，无法匹配加密路径。支持单次
 
 ```sh
 make test
-/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge --status
+"/Applications/Terminal Proxy.app/Contents/MacOS/terminal-proxy" --status
 ```
 
 `--status` 会唤醒服务。
 
 ## 注销
 
-先移除 shell 中添加的代理设置，再退出菜单栏，运行 `/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge --remove` 注销服务和登录项，最后删除应用。如果安装在个人应用程序目录，路径前需加 `~`。
+先移除 shell 中添加的代理设置，再退出菜单栏，运行 `"/Applications/Terminal Proxy.app/Contents/MacOS/terminal-proxy" --remove` 注销服务和登录项，最后删除应用。如果安装在个人应用程序目录，请将 `"/Applications` 改为 `"$HOME/Applications`。

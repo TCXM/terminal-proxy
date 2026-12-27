@@ -1,22 +1,22 @@
 <div align="center">
-  <img src="docs/assets/proxybridge.png" width="156" alt="ProxyBridge">
-  <h1>ProxyBridge</h1>
-  <p><strong>Let terminal tools follow your Mac’s proxy settings.</strong></p>
+  <img src="docs/assets/proxybridge.png" width="156" alt="Terminal Proxy">
+  <h1>Terminal Proxy</h1>
+  <p><strong>Let your terminal follow macOS proxy settings.</strong></p>
   <p>One loopback address for curl, Git over HTTPS, and other proxy-aware clients.</p>
   <p>
-    <a href="https://github.com/TCXM/proxybridge/actions/workflows/release.yml"><img src="https://github.com/TCXM/proxybridge/actions/workflows/release.yml/badge.svg" alt="Build"></a>
+    <a href="https://github.com/TCXM/terminal-proxy/actions/workflows/release.yml"><img src="https://github.com/TCXM/terminal-proxy/actions/workflows/release.yml/badge.svg" alt="Build"></a>
     <img src="https://img.shields.io/badge/macOS-13%2B-black?style=flat-square" alt="macOS 13+">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square" alt="MIT"></a>
   </p>
   <p>English · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#uninstall">Uninstall</a></p>
 </div>
 
-If your browser uses a PAC file, copying a single upstream address into your shell loses the per-site routing rules. ProxyBridge reads the active macOS proxy settings for each new request. Your shell can keep the same local address when you switch networks.
+If your browser uses a PAC file, copying a single upstream address into your shell loses the per-site routing rules. Terminal Proxy reads the active macOS proxy settings for each new request. Your shell can keep the same local address when you switch networks.
 
 ## Quick start
 
 1. Install Xcode Command Line Tools, clone this repository, and run `make build`.
-2. Move `build/ProxyBridge.app` into Applications **before** launching it. Allow the background item in System Settings → General → Login Items & Extensions if prompted. Local builds are ad-hoc signed and have no Apple notarization. The current menu is in Simplified Chinese.
+2. Move `build/Terminal Proxy.app` into Applications **before** launching it. Allow the background item in System Settings → General → Login Items & Extensions if prompted. Local builds are ad-hoc signed and have no Apple notarization. The current menu is in Simplified Chinese.
 3. Try the following in one terminal. If it works, add the two exports to your shell profile.
 
 ```sh
@@ -25,7 +25,7 @@ export https_proxy="$http_proxy"
 curl -I https://example.org
 ```
 
-Both variables point to an HTTP listener. HTTPS uses CONNECT; ProxyBridge does not decrypt TLS. Use `unset http_proxy https_proxy` to stop using the bridge in that shell, or restore your previous values.
+Both variables point to an HTTP listener. HTTPS uses CONNECT; Terminal Proxy does not decrypt TLS. Use `unset http_proxy https_proxy` to stop using the bridge in that shell, or restore your previous values.
 
 ## How it works
 
@@ -47,7 +47,7 @@ Supports HTTP/1.x, HTTPS tunnels, ordinary HTTP proxies and unauthenticated SOCK
 | `make test` | Local routing tests with synthetic settings and a temporary PAC |
 | `make build` | Signed app for the current architecture, using bundled artwork |
 | `make dmg` | Disk image and SHA-256 checksum in `dist/` |
-| `/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge --status` | Agent status and connection counters |
+| `"/Applications/Terminal Proxy.app/Contents/MacOS/terminal-proxy" --status` | Agent status and connection counters |
 
 The four-layer `ProxyBridge.icon` source is included. `bash icons.sh` regenerates the static icon in the build folder with Apple Icon Composer 27.3. Normal builds use the checked-in resources.
 
@@ -56,7 +56,7 @@ The four-layer `ProxyBridge.icon` source is included. `bash icons.sh` regenerate
 Remove the proxy exports and restart the shell. Quit the menu, then unregister the agent and login item before moving the app to Trash:
 
 ```sh
-/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge --remove
+"/Applications/Terminal Proxy.app/Contents/MacOS/terminal-proxy" --remove
 ```
 
 Adjust the path if you installed in `~/Applications`. Leaving shell variables enabled after removing the agent will break those clients’ connections.
